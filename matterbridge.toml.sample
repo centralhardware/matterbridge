@@ -995,6 +995,12 @@ QuoteLengthLimit=0
 #OPTIONAL (default "{MESSAGE} (re @{QUOTENICK}: {QUOTEMESSAGE})")
 QuoteFormat="{MESSAGE} (re @{QUOTENICK}: {QUOTEMESSAGE})"
 
+#Disable relaying of reactions to other bridges
+#Telegram only sends reactions to the bot if it is an administrator of the chat.
+#The reacted message is quoted according to QuoteDisable and QuoteLengthLimit (50 characters if 0)
+#OPTIONAL (default false)
+ReactionDisable=false
+
 #Convert WebP images to PNG before upload.
 #https://github.com/42wim/matterbridge/issues/398
 #OPTIONAL (default false)

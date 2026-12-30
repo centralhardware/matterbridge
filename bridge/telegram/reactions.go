@@ -1,0 +1,200 @@
+package btelegram
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/42wim/matterbridge/bridge/config"
+	"github.com/42wim/matterbridge/bridge/helper"
+	tgbotapi "github.com/matterbridge/telegram-bot-api/v6"
+)
+
+const (
+	snippetCacheSize     = 5000
+	defaultSnippetLength = 50
+)
+
+// tgUpdate is a tgbotapi.Update extended with the fields the library doesn't know about.
+type tgUpdate struct {
+	tgbotapi.Update
+	MessageReaction *messageReactionUpdated `json:"message_reaction,omitempty"`
+}
+
+// messageReactionUpdated represents a change of a reaction on a message.
+type messageReactionUpdated struct {
+	Chat        tgbotapi.Chat  `json:"chat"`
+	MessageID   int            `json:"message_id"`
+	User        *tgbotapi.User `json:"user,omitempty"`
+	ActorChat   *tgbotapi.Chat `json:"actor_chat,omitempty"`
+	Date        int            `json:"date"`
+	OldReaction []reactionType `json:"old_reaction"`
+	NewReaction []reactionType `json:"new_reaction"`
+}
+
+type reactionType struct {
+	Type          string `json:"type"`
+	Emoji         string `json:"emoji,omitempty"`
+	CustomEmojiID string `json:"custom_emoji_id,omitempty"`
+}
+
+// pollUpdates fetches updates like tgbotapi.GetUpdatesChan, but keeps the message reactions.
+func (b *Btelegram) pollUpdates(cfg tgbotapi.UpdateConfig) <-chan tgUpdate {
+	ch := make(chan tgUpdate, b.c.Buffer)
+
+	go func() {
+		for {
+			updates, err := b.getUpdates(cfg)
+			if err != nil {
+				b.Log.Errorf("Failed to get updates, retrying in 3 seconds: %s", err)
+				time.Sleep(time.Second * 3)
+
+				continue
+			}
+
+			for _, update := range updates {
+				if update.UpdateID >= cfg.Offset {
+					cfg.Offset = update.UpdateID + 1
+					ch <- update
+				}
+			}
+		}
+	}()
+
+	return ch
+}
+
+func (b *Btelegram) getUpdates(cfg tgbotapi.UpdateConfig) ([]tgUpdate, error) {
+	resp, err := b.c.Request(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	var updates []tgUpdate
+	err = json.Unmarshal(resp.Result, &updates)
+
+	return updates, err
+}
+
+// allowedUpdates returns the update types we want to receive. Telegram remembers
+// the last list, so it always has to be sent explicitly.
+func (b *Btelegram) allowedUpdates() []string {
+	allowed := []string{"message", "edited_message", "channel_post", "edited_channel_post"}
+	if !b.GetBool("ReactionDisable") {
+		allowed = append(allowed, "message_reaction")
+	}
+	return allowed
+}
+
+// handleReaction relays newly added reactions as an action message
+func (b *Btelegram) handleReaction(reaction *messageReactionUpdated) {
+	if b.GetBool("ReactionDisable") {
+		return
+	}
+
+	added := addedReactions(reaction.OldReaction, reaction.NewReaction)
+	if len(added) == 0 {
+		return
+	}
+
+	rmsg := config.Message{
+		Account:  b.Account,
+		Channel:  strconv.FormatInt(reaction.Chat.ID, 10),
+		Event:    config.EventUserAction,
+		ParentID: strconv.Itoa(reaction.MessageID),
+		Extra:    make(map[string][]interface{}),
+	}
+
+	target := "a message"
+	if snippet := b.snippet(reaction.Chat.ID, reaction.MessageID); snippet != "" {
+		target = `"` + snippet + `"`
+	}
+	rmsg.Text = "reacted " + reactionLabels(added) + " to " + target
+
+	b.handleUsername(&rmsg, &tgbotapi.Message{From: reaction.User, SenderChat: reaction.ActorChat})
+	if reaction.User != nil {
+		rmsg.Avatar = helper.GetAvatar(b.avatarMap, strconv.FormatInt(reaction.User.ID, 10), b.General)
+	}
+
+	b.Log.Debugf("<= Sending message from %s on %s to gateway", rmsg.Username, b.Account)
+	b.Log.Debugf("<= Message is %#v", rmsg)
+	b.Remote <- rmsg
+}
+
+// addedReactions returns the reactions in newReactions which aren't in oldReactions
+func addedReactions(oldReactions, newReactions []reactionType) []reactionType {
+	seen := make(map[reactionType]bool, len(oldReactions))
+	for _, r := range oldReactions {
+		seen[r] = true
+	}
+
+	var added []reactionType
+	for _, r := range newReactions {
+		if !seen[r] {
+			added = append(added, r)
+		}
+	}
+	return added
+}
+
+func reactionLabels(reactions []reactionType) string {
+	labels := make([]string, 0, len(reactions))
+	for _, r := range reactions {
+		switch r.Type {
+		case "custom_emoji":
+			labels = append(labels, "a custom emoji")
+		case "paid":
+			labels = append(labels, "⭐")
+		default:
+			labels = append(labels, r.Emoji)
+		}
+	}
+	return strings.Join(labels, " ")
+}
+
+func snippetKey(chatid int64, messageID int) string {
+	return fmt.Sprintf("%d %d", chatid, messageID)
+}
+
+// rememberMessage caches the text of a message so reactions on it can quote it
+func (b *Btelegram) rememberMessage(message *tgbotapi.Message) {
+	if message == nil || message.Chat == nil {
+		return
+	}
+
+	text := message.Text
+	if text == "" {
+		text = message.Caption
+	}
+	b.snippets.Add(snippetKey(message.Chat.ID, message.MessageID), text)
+}
+
+// snippet returns the shortened text of a cached message, or "" if it may not or can't be quoted
+func (b *Btelegram) snippet(chatid int64, messageID int) string {
+	if b.GetBool("QuoteDisable") {
+		return ""
+	}
+
+	text, ok := b.snippets.Get(snippetKey(chatid, messageID))
+	if !ok {
+		return ""
+	}
+
+	limit := b.GetInt("QuoteLengthLimit")
+	if limit <= 0 {
+		limit = defaultSnippetLength
+	}
+	return trimSnippet(text.(string), limit)
+}
+
+// trimSnippet collapses whitespace and cuts text to at most limit runes
+func trimSnippet(text string, limit int) string {
+	text = strings.Join(strings.Fields(text), " ")
+	runes := []rune(text)
+	if len(runes) > limit {
+		return string(runes[:limit]) + "..."
+	}
+	return text
+}

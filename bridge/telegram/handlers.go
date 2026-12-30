@@ -185,8 +185,13 @@ func (b *Btelegram) handleUsername(rmsg *config.Message, message *tgbotapi.Messa
 	}
 }
 
-func (b *Btelegram) handleRecv(updates <-chan tgbotapi.Update) {
+func (b *Btelegram) handleRecv(updates <-chan tgUpdate) {
 	for update := range updates {
+		if update.MessageReaction != nil {
+			b.handleReaction(update.MessageReaction)
+			continue
+		}
+
 		b.Log.Debugf("== Receiving event: %#v", update.Message)
 
 		if update.Message == nil && update.ChannelPost == nil &&
@@ -195,21 +200,27 @@ func (b *Btelegram) handleRecv(updates <-chan tgbotapi.Update) {
 			continue
 		}
 
+		// remember the raw texts, for quoting them when someone reacts
+		b.rememberMessage(update.Message)
+		b.rememberMessage(update.EditedMessage)
+		b.rememberMessage(update.ChannelPost)
+		b.rememberMessage(update.EditedChannelPost)
+
 		if b.GetInt("debuglevel") == 1 {
 			spew.Dump(update.Message)
 		}
 
-		b.handleGroupUpdate(update)
+		b.handleGroupUpdate(update.Update)
 
 		var message *tgbotapi.Message
 
 		rmsg := config.Message{Account: b.Account, Extra: make(map[string][]interface{})}
 
 		// handle channels
-		message = b.handleChannels(&rmsg, message, update)
+		message = b.handleChannels(&rmsg, message, update.Update)
 
 		// handle groups
-		message = b.handleGroups(&rmsg, message, update)
+		message = b.handleGroups(&rmsg, message, update.Update)
 
 		if message == nil {
 			b.Log.Error("message is nil, this shouldn't happen.")
@@ -501,10 +512,11 @@ func (b *Btelegram) handleEdit(msg *config.Message, chatid int64) (string, error
 		b.Log.Debug("Using mode HTML - nick only")
 		m.ParseMode = tgbotapi.ModeHTML
 	}
-	_, err = b.c.Send(m)
+	res, err := b.c.Send(m)
 	if err != nil {
 		return "", err
 	}
+	b.rememberMessage(&res)
 	return "", nil
 }
 
@@ -549,6 +561,7 @@ func (b *Btelegram) handleUploadFile(msg *config.Message, chatid int64, threadid
 			if err != nil {
 				return "", err
 			}
+			b.rememberMessage(&res)
 			return strconv.Itoa(res.MessageID), nil
 		default:
 			dc := tgbotapi.NewInputMediaDocument(file)
