@@ -401,6 +401,10 @@ func (s *ignoreTestSuite) TestIgnoreTextEmpty() {
 		input  *config.Message
 		output bool
 	}{
+		"reaction removal": {
+			input:  &config.Message{Event: config.EventReaction},
+			output: false,
+		},
 		"usertyping": {
 			input:  &config.Message{Event: config.EventUserTyping},
 			output: false,

@@ -8,4 +8,5 @@ import (
 
 func init() {
 	FullMap["xmpp"] = bxmpp.New
+	ReactionSupport["xmpp"] = struct{}{}
 }

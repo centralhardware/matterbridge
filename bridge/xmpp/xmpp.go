@@ -15,6 +15,7 @@ import (
 	"github.com/42wim/matterbridge/bridge"
 	"github.com/42wim/matterbridge/bridge/config"
 	"github.com/42wim/matterbridge/bridge/helper"
+	lru "github.com/hashicorp/golang-lru"
 	"github.com/jpillora/backoff"
 	"github.com/matterbridge/go-xmpp"
 	"github.com/rs/xid"
@@ -31,10 +32,29 @@ type Bxmpp struct {
 
 	avatarAvailability map[string]bool
 	avatarMap          map[string]string
+
+	// stanzaIDs maps room and message id to the id the room assigned (XEP-0359)
+	stanzaIDs *lru.Cache
+	// uploadIDs holds the ids of the messages sent for file uploads
+	uploadIDs *lru.Cache
+	// reactions maps room and stanza-id to the *reactionTarget, guarded by reactionMutex
+	reactions     *lru.Cache
+	reactionMutex sync.Mutex
+
+	// sender replaces xc for outgoing stanzas in tests
+	sender xmppSender
 }
 
 func New(cfg *bridge.Config) bridge.Bridger {
+	// lru.New only fails on a non-positive size
+	stanzaIDs, _ := lru.New(cacheSize)
+	uploadIDs, _ := lru.New(cacheSize)
+	reactions, _ := lru.New(cacheSize)
+
 	return &Bxmpp{
+		stanzaIDs:          stanzaIDs,
+		uploadIDs:          uploadIDs,
+		reactions:          reactions,
 		Config:             cfg,
 		xmppMap:            make(map[string]string),
 		avatarAvailability: make(map[string]bool),
@@ -88,6 +108,18 @@ func (b *Bxmpp) Send(msg config.Message) (string, error) {
 		return b.cacheAvatar(&msg), nil
 	}
 
+	if msg.Event == config.EventReaction {
+		done, err := b.sendReaction(&msg)
+		if done || err != nil {
+			return "", err
+		}
+		// no native reaction possible, send the text instead
+		if msg.Text == "" {
+			return "", nil
+		}
+		msg.Event = config.EventUserAction
+	}
+
 	// Make a action /me of the message, prepend the username with it.
 	// https://xmpp.org/extensions/xep-0245.html
 	if msg.Event == config.EventUserAction {
@@ -102,7 +134,7 @@ func (b *Bxmpp) Send(msg config.Message) (string, error) {
 			if b.GetString("WebhookURL") != "" {
 				err = b.postSlackCompatibleWebhook(msg)
 			} else {
-				_, err = b.xc.Send(xmpp.Chat{
+				_, err = b.out().Send(xmpp.Chat{
 					Type:   "groupchat",
 					Remote: rmsg.Channel + "@" + b.GetString("Muc"),
 					Text:   rmsg.Username + stripBackslashes(rmsg.Text),
@@ -114,7 +146,7 @@ func (b *Bxmpp) Send(msg config.Message) (string, error) {
 			}
 		}
 		if len(msg.Extra["file"]) > 0 {
-			return "", b.handleUploadFile(&msg)
+			return b.handleUploadFile(&msg)
 		}
 	}
 
@@ -132,11 +164,12 @@ func (b *Bxmpp) Send(msg config.Message) (string, error) {
 	// Post normal message.
 	var msgReplaceID string
 	msgID := xid.New().String()
-	if msg.ID != "" {
+	// Correcting an upload would replace the message holding the URL, send a new one instead.
+	if msg.ID != "" && !b.uploadIDs.Contains(msg.ID) {
 		msgReplaceID = msg.ID
 	}
 	b.Log.Debugf("=> Sending message %#v", msg)
-	if _, err := b.xc.Send(xmpp.Chat{
+	if _, err := b.out().Send(xmpp.Chat{
 		Type:      "groupchat",
 		Remote:    msg.Channel + "@" + b.GetString("Muc"),
 		Text:      msg.Username + stripBackslashes(msg.Text),
@@ -302,6 +335,9 @@ func (b *Bxmpp) handleXMPP() error {
 			if v.Type == "groupchat" {
 				b.Log.Debugf("== Receiving %#v", v)
 
+				// Also needed for our own messages, so do this before skipping.
+				b.rememberStanzaID(v)
+
 				// Skip invalid messages.
 				if b.skipMessage(v) {
 					continue
@@ -371,9 +407,10 @@ func (b *Bxmpp) replaceAction(text string) (string, bool) {
 	return text, false
 }
 
-// handleUploadFile handles native upload of files
-func (b *Bxmpp) handleUploadFile(msg *config.Message) error {
-	var urlDesc string
+// handleUploadFile handles native upload of files.
+// It returns the id of the first message sent, so it can be referenced later.
+func (b *Bxmpp) handleUploadFile(msg *config.Message) (string, error) {
+	var urlDesc, firstID string
 
 	for _, file := range msg.Extra["file"] {
 		fileInfo := file.(config.FileInfo)
@@ -387,16 +424,22 @@ func (b *Bxmpp) handleUploadFile(msg *config.Message) error {
 				urlDesc = fileInfo.Comment
 			}
 		}
-		if _, err := b.xc.Send(xmpp.Chat{
+		msgID := xid.New().String()
+		if _, err := b.out().Send(xmpp.Chat{
 			Type:   "groupchat",
 			Remote: msg.Channel + "@" + b.GetString("Muc"),
 			Text:   msg.Username + msg.Text,
+			ID:     msgID,
 		}); err != nil {
-			return err
+			return "", err
+		}
+		if firstID == "" {
+			firstID = msgID
+			b.uploadIDs.Add(msgID, true)
 		}
 
 		if fileInfo.URL != "" {
-			if _, err := b.xc.SendOOB(xmpp.Chat{
+			if _, err := b.out().SendOOB(xmpp.Chat{
 				Type:    "groupchat",
 				Remote:  msg.Channel + "@" + b.GetString("Muc"),
 				Ooburl:  fileInfo.URL,
@@ -406,7 +449,7 @@ func (b *Bxmpp) handleUploadFile(msg *config.Message) error {
 			}
 		}
 	}
-	return nil
+	return firstID, nil
 }
 
 func (b *Bxmpp) parseNick(remote string) string {

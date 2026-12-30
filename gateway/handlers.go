@@ -186,6 +186,19 @@ func (gw *Gateway) ignoreEvent(event string, dest *bridge.Bridge) bool {
 	return false
 }
 
+// reactionAsAction turns a reaction into an action message, for bridges without
+// reaction support. It returns nil if there's nothing to tell them.
+// The message is shared between bridges, so it is copied instead of modified.
+func reactionAsAction(rmsg *config.Message) *config.Message {
+	if rmsg.Text == "" {
+		return nil
+	}
+	msg := *rmsg
+	msg.Event = config.EventUserAction
+	msg.Extra = make(map[string][]interface{})
+	return &msg
+}
+
 // handleMessage makes sure the message get sent to the correct bridge/channels.
 func (gw *Gateway) handleMessage(rmsg *config.Message, dest *bridge.Bridge) {
 	// Not all bridges support "user is typing" indications so skip the message
@@ -211,9 +224,18 @@ func (gw *Gateway) handleMessage(rmsg *config.Message, dest *bridge.Bridge) {
 		return
 	}
 
-	// Get the ID of the parent message in thread
+	if rmsg.Event == config.EventReaction {
+		if _, ok := bridgemap.ReactionSupport[dest.Protocol]; !ok {
+			if rmsg = reactionAsAction(rmsg); rmsg == nil {
+				return
+			}
+		}
+	}
+
+	// Get the ID of the parent message in thread.
+	// A native reaction always needs it, as it has no meaning without its target.
 	var canonicalParentMsgID string
-	if rmsg.ParentID != "" && dest.GetBool("PreserveThreading") {
+	if rmsg.ParentID != "" && (rmsg.Event == config.EventReaction || dest.GetBool("PreserveThreading")) {
 		canonicalParentMsgID = gw.FindCanonicalMsgID(rmsg.Protocol, rmsg.ParentID)
 	}
 

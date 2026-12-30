@@ -15,6 +15,7 @@ import (
 const (
 	snippetCacheSize     = 5000
 	defaultSnippetLength = 50
+	paidReactionEmoji    = "⭐"
 )
 
 // tgUpdate is a tgbotapi.Update extended with the fields the library doesn't know about.
@@ -88,30 +89,38 @@ func (b *Btelegram) allowedUpdates() []string {
 	return allowed
 }
 
-// handleReaction relays newly added reactions as an action message
+// handleReaction relays a change of the reactions of a user on a message
 func (b *Btelegram) handleReaction(reaction *messageReactionUpdated) {
 	if b.GetBool("ReactionDisable") {
 		return
 	}
 
 	added := addedReactions(reaction.OldReaction, reaction.NewReaction)
-	if len(added) == 0 {
+	removed := addedReactions(reaction.NewReaction, reaction.OldReaction)
+	if len(added) == 0 && len(removed) == 0 {
 		return
 	}
 
 	rmsg := config.Message{
 		Account:  b.Account,
 		Channel:  strconv.FormatInt(reaction.Chat.ID, 10),
-		Event:    config.EventUserAction,
+		Event:    config.EventReaction,
 		ParentID: strconv.Itoa(reaction.MessageID),
-		Extra:    make(map[string][]interface{}),
+		Extra: map[string][]interface{}{
+			config.EventReaction: {config.ReactionInfo{
+				Emojis:   reactionEmojis(reaction.NewReaction),
+				TextOnly: len(added) > 0 && len(reactionEmojis(added)) == 0,
+			}},
+		},
 	}
 
-	target := "a message"
-	if snippet := b.snippet(reaction.Chat.ID, reaction.MessageID); snippet != "" {
-		target = `"` + snippet + `"`
+	if len(added) > 0 {
+		target := "a message"
+		if snippet := b.snippet(reaction.Chat.ID, reaction.MessageID); snippet != "" {
+			target = `"` + snippet + `"`
+		}
+		rmsg.Text = "reacted " + reactionLabels(added) + " to " + target
 	}
-	rmsg.Text = "reacted " + reactionLabels(added) + " to " + target
 
 	b.handleUsername(&rmsg, &tgbotapi.Message{From: reaction.User, SenderChat: reaction.ActorChat})
 	if reaction.User != nil {
@@ -139,6 +148,20 @@ func addedReactions(oldReactions, newReactions []reactionType) []reactionType {
 	return added
 }
 
+// reactionEmojis returns the reactions which can be expressed as a standard emoji
+func reactionEmojis(reactions []reactionType) []string {
+	var emojis []string
+	for _, r := range reactions {
+		switch r.Type {
+		case "emoji":
+			emojis = append(emojis, r.Emoji)
+		case "paid":
+			emojis = append(emojis, paidReactionEmoji)
+		}
+	}
+	return emojis
+}
+
 func reactionLabels(reactions []reactionType) string {
 	labels := make([]string, 0, len(reactions))
 	for _, r := range reactions {
@@ -146,7 +169,7 @@ func reactionLabels(reactions []reactionType) string {
 		case "custom_emoji":
 			labels = append(labels, "a custom emoji")
 		case "paid":
-			labels = append(labels, "⭐")
+			labels = append(labels, paidReactionEmoji)
 		default:
 			labels = append(labels, r.Emoji)
 		}

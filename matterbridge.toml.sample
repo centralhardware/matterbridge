@@ -996,6 +996,7 @@ QuoteLengthLimit=0
 QuoteFormat="{MESSAGE} (re @{QUOTENICK}: {QUOTEMESSAGE})"
 
 #Disable relaying of reactions to other bridges
+#XMPP shows them as native reactions (XEP-0444), other bridges get a message.
 #Telegram only sends reactions to the bot if it is an administrator of the chat.
 #The reacted message is quoted according to QuoteDisable and QuoteLengthLimit (50 characters if 0)
 #OPTIONAL (default false)

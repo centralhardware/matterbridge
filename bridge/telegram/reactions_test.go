@@ -186,10 +186,10 @@ func TestHandleReaction(t *testing.T) {
 			Channel:  "-100",
 			UserID:   tc.userID,
 			Username: tc.username,
-			Event:    config.EventUserAction,
+			Event:    config.EventReaction,
 			ParentID: "42",
 			Text:     tc.text,
-			Extra:    map[string][]interface{}{},
+			Extra:    reactionExtra(config.ReactionInfo{Emojis: []string{"👍"}}),
 		}, <-remote, "case %s", name)
 	}
 }
@@ -199,14 +199,69 @@ func TestHandleReactionIgnored(t *testing.T) {
 		settings string
 		old, new []reactionType
 	}{
-		"removal":  {old: []reactionType{emoji("👍")}},
-		"disabled": {settings: "ReactionDisable=true", new: []reactionType{emoji("👍")}},
+		"unchanged": {old: []reactionType{emoji("👍")}, new: []reactionType{emoji("👍")}},
+		"disabled":  {settings: "ReactionDisable=true", new: []reactionType{emoji("👍")}},
 	}
 
 	for name, tc := range testcases {
 		b, remote := newTestBridge(t, tc.settings)
 		b.handleReaction(&messageReactionUpdated{OldReaction: tc.old, NewReaction: tc.new})
 		assert.Lenf(t, remote, 0, "case %s", name)
+	}
+}
+
+func reactionExtra(info config.ReactionInfo) map[string][]interface{} {
+	return map[string][]interface{}{config.EventReaction: {info}}
+}
+
+func TestHandleReactionChanges(t *testing.T) {
+	paid := reactionType{Type: "paid"}
+	testcases := map[string]struct {
+		old, new []reactionType
+		text     string
+		info     config.ReactionInfo
+	}{
+		"add second": {
+			old:  []reactionType{emoji("👍")},
+			new:  []reactionType{emoji("👍"), paid},
+			text: "reacted ⭐ to a message",
+			info: config.ReactionInfo{Emojis: []string{"👍", "⭐"}},
+		},
+		"remove one": {
+			old:  []reactionType{emoji("👍"), emoji("🔥")},
+			new:  []reactionType{emoji("🔥")},
+			info: config.ReactionInfo{Emojis: []string{"🔥"}},
+		},
+		"remove all": {
+			old: []reactionType{emoji("👍")},
+		},
+		"custom only": {
+			new:  []reactionType{custom("1")},
+			text: "reacted a custom emoji to a message",
+			info: config.ReactionInfo{TextOnly: true},
+		},
+		"emoji replaced by custom": {
+			old:  []reactionType{emoji("👍")},
+			new:  []reactionType{custom("1")},
+			text: "reacted a custom emoji to a message",
+			info: config.ReactionInfo{TextOnly: true},
+		},
+		"mixed": {
+			new:  []reactionType{custom("1"), emoji("👍")},
+			text: "reacted a custom emoji 👍 to a message",
+			info: config.ReactionInfo{Emojis: []string{"👍"}},
+		},
+	}
+
+	for name, tc := range testcases {
+		b, remote := newTestBridge(t, "")
+		b.handleReaction(&messageReactionUpdated{MessageID: 42, OldReaction: tc.old, NewReaction: tc.new})
+
+		require.Lenf(t, remote, 1, "case %s", name)
+		msg := <-remote
+		assert.Equalf(t, config.EventReaction, msg.Event, "case %s", name)
+		assert.Equalf(t, tc.text, msg.Text, "case %s", name)
+		assert.Equalf(t, reactionExtra(tc.info), msg.Extra, "case %s", name)
 	}
 }
 

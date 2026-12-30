@@ -28,6 +28,7 @@ const (
 	EventUserTyping        = "user_typing"
 	EventGetChannelMembers = "get_channel_members"
 	EventNoticeIRC         = "notice_irc"
+	EventReaction          = "reaction"
 )
 
 const ParentIDNotFound = "msg-parent-not-found"
@@ -54,6 +55,16 @@ func (m Message) ParentNotFound() bool {
 
 func (m Message) ParentValid() bool {
 	return m.ParentID != "" && !m.ParentNotFound()
+}
+
+// ReactionInfo describes the reactions of one user on the message referenced by ParentID.
+// It is carried in Extra[EventReaction], while Text holds the fallback for bridges
+// without reaction support (empty if no reaction was added).
+type ReactionInfo struct {
+	// Emojis is the complete current set of standard emojis of the user, empty if all were removed.
+	Emojis []string
+	// TextOnly means reactions were added, but none of them can be expressed as an emoji.
+	TextOnly bool
 }
 
 type FileInfo struct {
