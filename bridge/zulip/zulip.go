@@ -20,12 +20,14 @@ type Bzulip struct {
 	q       *gzb.Queue
 	bot     *gzb.Bot
 	streams map[int]string
+	// reactions holds the reactions per message id
+	reactions *helper.ReactionTracker
 	*bridge.Config
 	sync.RWMutex
 }
 
 func New(cfg *bridge.Config) bridge.Bridger {
-	return &Bzulip{Config: cfg, streams: make(map[int]string)}
+	return &Bzulip{Config: cfg, streams: make(map[int]string), reactions: helper.NewReactionTracker()}
 }
 
 func (b *Bzulip) Connect() error {
@@ -55,6 +57,14 @@ func (b *Bzulip) JoinChannel(channel config.ChannelInfo) error {
 
 func (b *Bzulip) Send(msg config.Message) (string, error) {
 	b.Log.Debugf("=> Receiving %#v", msg)
+
+	if msg.Event == config.EventReaction {
+		if b.sendReaction(&msg) || !helper.ReactionFallback(&msg, b.GetBool("PreserveThreading")) {
+			return "", nil
+		}
+		_, err := b.Send(msg)
+		return "", err
+	}
 
 	// Delete message
 	if msg.Event == config.EventMsgDelete {

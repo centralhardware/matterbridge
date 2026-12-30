@@ -8,4 +8,5 @@ import (
 
 func init() {
 	FullMap["rocketchat"] = brocketchat.New
+	ReactionSupport["rocketchat"] = struct{}{}
 }

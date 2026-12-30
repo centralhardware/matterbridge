@@ -996,7 +996,10 @@ QuoteLengthLimit=0
 QuoteFormat="{MESSAGE} (re @{QUOTENICK}: {QUOTEMESSAGE})"
 
 #Disable relaying of reactions to other bridges
-#XMPP shows them as native reactions (XEP-0444), other bridges get a message.
+#Discord, Matrix, Slack, Mattermost, Rocket.Chat, Zulip, Keybase and XMPP (XEP-0444)
+#show them as reactions of the bridge account, other bridges get a message.
+#A message is also sent if the reaction can't be shown (eg unknown message or webhook only).
+#Discord needs the "Add Reactions" and "Read Message History" permissions, Slack the reactions:write scope.
 #Telegram only sends reactions to the bot if it is an administrator of the chat.
 #The reacted message is quoted according to QuoteDisable and QuoteLengthLimit (50 characters if 0)
 #OPTIONAL (default false)

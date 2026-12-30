@@ -8,4 +8,5 @@ import (
 
 func init() {
 	FullMap["zulip"] = bzulip.New
+	ReactionSupport["zulip"] = struct{}{}
 }

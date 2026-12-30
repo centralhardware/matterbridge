@@ -31,6 +31,7 @@ type Bmatrix struct {
 	NicknameMap map[string]NicknameCacheEntry
 	RoomMap     map[string]string
 	rateMutex   sync.RWMutex
+	reactions   *helper.ReactionTracker
 	sync.RWMutex
 	*bridge.Config
 }
@@ -81,7 +82,7 @@ type ReplyMessage struct {
 }
 
 func New(cfg *bridge.Config) bridge.Bridger {
-	b := &Bmatrix{Config: cfg}
+	b := &Bmatrix{Config: cfg, reactions: helper.NewReactionTracker()}
 	b.RoomMap = make(map[string]string)
 	b.NicknameMap = make(map[string]NicknameCacheEntry)
 	return b
@@ -145,6 +146,14 @@ func (b *Bmatrix) Send(msg config.Message) (string, error) {
 
 	channel := b.getRoomID(msg.Channel)
 	b.Log.Debugf("Channel %s maps to channel id %s", msg.Channel, channel)
+
+	if msg.Event == config.EventReaction {
+		if b.sendReaction(&msg, channel) || !helper.ReactionFallback(&msg, b.GetBool("PreserveThreading")) {
+			return "", nil
+		}
+		_, err := b.Send(msg)
+		return "", err
+	}
 
 	username := newMatrixUsername(msg.Username)
 

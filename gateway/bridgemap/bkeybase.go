@@ -8,4 +8,5 @@ import (
 
 func init() {
 	FullMap["keybase"] = bkeybase.New
+	ReactionSupport["keybase"] = struct{}{}
 }

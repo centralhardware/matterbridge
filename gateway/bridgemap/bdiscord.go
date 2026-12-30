@@ -8,5 +8,6 @@ import (
 
 func init() {
 	FullMap["discord"] = bdiscord.New
+	ReactionSupport["discord"] = struct{}{}
 	UserTypingSupport["discord"] = struct{}{}
 }

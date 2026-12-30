@@ -9,5 +9,6 @@ import (
 func init() {
 	FullMap["slack-legacy"] = bslack.NewLegacy
 	FullMap["slack"] = bslack.New
+	ReactionSupport["slack"] = struct{}{}
 	UserTypingSupport["slack"] = struct{}{}
 }
