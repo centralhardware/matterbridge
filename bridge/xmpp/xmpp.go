@@ -37,9 +37,8 @@ type Bxmpp struct {
 	stanzaIDs *lru.Cache
 	// uploadIDs holds the ids of the messages sent for file uploads
 	uploadIDs *lru.Cache
-	// reactions maps room and stanza-id to the *reactionTarget, guarded by reactionMutex
-	reactions     *lru.Cache
-	reactionMutex sync.Mutex
+	// reactions holds the reactions per room and stanza-id
+	reactions *helper.ReactionTracker
 
 	// sender replaces xc for outgoing stanzas in tests
 	sender xmppSender
@@ -49,12 +48,11 @@ func New(cfg *bridge.Config) bridge.Bridger {
 	// lru.New only fails on a non-positive size
 	stanzaIDs, _ := lru.New(cacheSize)
 	uploadIDs, _ := lru.New(cacheSize)
-	reactions, _ := lru.New(cacheSize)
 
 	return &Bxmpp{
 		stanzaIDs:          stanzaIDs,
 		uploadIDs:          uploadIDs,
-		reactions:          reactions,
+		reactions:          helper.NewReactionTracker(),
 		Config:             cfg,
 		xmppMap:            make(map[string]string),
 		avatarAvailability: make(map[string]bool),
@@ -109,15 +107,10 @@ func (b *Bxmpp) Send(msg config.Message) (string, error) {
 	}
 
 	if msg.Event == config.EventReaction {
-		done, err := b.sendReaction(&msg)
-		if done || err != nil {
-			return "", err
-		}
-		// no native reaction possible, send the text instead
-		if msg.Text == "" {
+		// without a native reaction the text is sent
+		if b.sendReaction(&msg) || !helper.ReactionFallback(&msg, b.GetBool("PreserveThreading")) {
 			return "", nil
 		}
-		msg.Event = config.EventUserAction
 	}
 
 	// Make a action /me of the message, prepend the username with it.
