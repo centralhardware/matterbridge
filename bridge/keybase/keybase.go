@@ -8,7 +8,6 @@ import (
 
 	"github.com/42wim/matterbridge/bridge"
 	"github.com/42wim/matterbridge/bridge/config"
-	"github.com/42wim/matterbridge/bridge/helper"
 	"github.com/keybase/go-keybase-chat-bot/kbchat"
 )
 
@@ -18,16 +17,12 @@ type Bkeybase struct {
 	user    string
 	channel string
 	team    string
-	// reactions holds the reactions per channel and message id
-	reactions *helper.ReactionTracker
-	// sender replaces kbc for outgoing messages in tests
-	sender keybaseSender
 	*bridge.Config
 }
 
 // New initializes Bkeybase object and sets team
 func New(cfg *bridge.Config) bridge.Bridger {
-	b := &Bkeybase{Config: cfg, reactions: helper.NewReactionTracker()}
+	b := &Bkeybase{Config: cfg}
 	b.team = b.Config.GetString("Team")
 	return b
 }
@@ -66,14 +61,6 @@ func (b *Bkeybase) JoinChannel(channel config.ChannelInfo) error {
 func (b *Bkeybase) Send(msg config.Message) (string, error) {
 	b.Log.Debugf("=> Receiving %#v", msg)
 
-	if msg.Event == config.EventReaction {
-		if b.sendReaction(&msg) || !helper.ReactionFallback(&msg, b.GetBool("PreserveThreading")) {
-			return "", nil
-		}
-		_, err := b.Send(msg)
-		return "", err
-	}
-
 	// Handle /me events
 	if msg.Event == config.EventUserAction {
 		msg.Text = "_" + msg.Text + "_"
@@ -111,7 +98,7 @@ func (b *Bkeybase) Send(msg config.Message) (string, error) {
 
 	// Send regular message
 	text := msg.Username + msg.Text
-	resp, err := b.out().SendMessageByTeamName(b.team, &b.channel, text)
+	resp, err := b.kbc.SendMessageByTeamName(b.team, &b.channel, text)
 	if err != nil {
 		return "", err
 	}

@@ -105,38 +105,15 @@ func TestReactionTrackerEviction(t *testing.T) {
 	assert.Empty(t, f.take())
 }
 
-func TestEmojiForms(t *testing.T) {
+func TestQualifiedEmoji(t *testing.T) {
 	// reactions offered by Telegram, fully qualified
 	qualified := strings.Fields("👍 👎 ❤️ 🔥 🥰 👏 😁 🤔 🤯 😱 🤬 😢 🎉 🤩 🤮 💩 🙏 👌 🕊️ 🤡 🥱 🥴 😍 🐳 ❤️‍🔥 🌚 🌭 💯 🤣 ⚡ 🍌 🏆 💔 🤨 😐 🍓 🍾 💋 " +
 		"🖕 😈 😴 😭 🤓 👻 👨‍💻 👀 🎃 🙈 😇 😨 🤝 ✍️ 🤗 🫡 🎅 🎄 ☃️ 💅 🤪 🗿 🆒 💘 🙉 🦄 😘 💊 🙊 😎 👾 🤷‍♂️ 🤷 🤷‍♀️ 😡 ⭐")
 	for _, e := range qualified {
-		assert.Equalf(t, e, QualifiedEmoji(StripVariationSelector(e)), "%+q", e)
+		assert.Equalf(t, e, QualifiedEmoji(stripVariationSelector(e)), "%+q", e)
 		assert.Equalf(t, e, QualifiedEmoji(e), "%+q", e)
-		assert.NotEmptyf(t, EmojiShortcodes(StripVariationSelector(e)), "%+q", e)
 	}
 	assert.Equal(t, "x", QualifiedEmoji("x"))
-	assert.Empty(t, EmojiShortcodes("x"))
-
-	for e, first := range map[string]string{
-		"👍": "+1", "❤": "heart", "🕊": "dove_of_peace", "✍": "writing_hand", "🤷‍♂": "man-shrugging", "⭐": "star",
-	} {
-		require.NotEmpty(t, EmojiShortcodes(e))
-		assert.Equalf(t, first, EmojiShortcodes(e)[0], "%+q", e)
-	}
-}
-
-func TestAddByName(t *testing.T) {
-	name, err := AddByName([]string{"a", "b", "c"}, func(name string) error {
-		if name == "a" {
-			return errors.New("unknown")
-		}
-		return nil
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "b", name)
-
-	_, err = AddByName(nil, nil)
-	assert.Error(t, err)
 }
 
 func TestReactionFallback(t *testing.T) {

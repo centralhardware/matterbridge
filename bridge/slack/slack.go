@@ -29,7 +29,6 @@ type Bslack struct {
 	cache        *lru.Cache
 	uuid         string
 	useChannelID bool
-	reactions    *helper.ReactionTracker
 
 	channels *channels
 	users    *users
@@ -90,8 +89,6 @@ func newBridge(cfg *bridge.Config) *Bslack {
 		Config: cfg,
 		uuid:   xid.New().String(),
 		cache:  newCache,
-
-		reactions: helper.NewReactionTracker(),
 	}
 	return b
 }
@@ -197,14 +194,6 @@ func (b *Bslack) Send(msg config.Message) (string, error) {
 	// Too noisy to log like other events
 	if msg.Event != config.EventUserTyping {
 		b.Log.Debugf("=> Receiving %#v", msg)
-	}
-
-	if msg.Event == config.EventReaction {
-		if b.sendReaction(&msg) || !helper.ReactionFallback(&msg, b.GetBool("PreserveThreading")) {
-			return "", nil
-		}
-		_, err := b.Send(msg)
-		return "", err
 	}
 
 	msg.Text = helper.ClipMessage(msg.Text, messageLength, b.GetString("MessageClipped"))

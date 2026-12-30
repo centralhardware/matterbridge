@@ -225,8 +225,7 @@ func (gw *Gateway) handleMessage(rmsg *config.Message, dest *bridge.Bridge) {
 	}
 
 	if rmsg.Event == config.EventReaction {
-		// the mattermost plugin doesn't go through the bridge, so it gets text
-		if _, ok := bridgemap.ReactionSupport[dest.Protocol]; !ok || dest.Account == "mattermost.plugin" {
+		if _, ok := bridgemap.ReactionSupport[dest.Protocol]; !ok {
 			if rmsg = reactionAsAction(rmsg); rmsg == nil {
 				return
 			}

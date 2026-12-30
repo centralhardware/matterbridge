@@ -26,9 +26,6 @@ type Brocketchat struct {
 	messageChan chan models.Message
 	channelMap  map[string]string
 	user        *models.User
-	reactions   *helper.ReactionTracker
-	// sender replaces c for outgoing messages in tests
-	sender rocketSender
 	sync.RWMutex
 }
 
@@ -48,7 +45,6 @@ func New(cfg *bridge.Config) bridge.Bridger {
 		messageChan: make(chan models.Message),
 		channelMap:  make(map[string]string),
 		cache:       newCache,
-		reactions:   helper.NewReactionTracker(),
 	}
 	b.Log.Debugf("enabling rocketchat")
 	return b
@@ -118,14 +114,6 @@ func (b *Brocketchat) Send(msg config.Message) (string, error) {
 	msg.Channel = strings.TrimPrefix(msg.Channel, "#")
 	channel := &models.Channel{ID: b.getChannelID(msg.Channel), Name: msg.Channel}
 
-	if msg.Event == config.EventReaction {
-		if b.sendReaction(&msg) || !helper.ReactionFallback(&msg, b.GetBool("PreserveThreading")) {
-			return "", nil
-		}
-		_, err := b.Send(msg)
-		return "", err
-	}
-
 	// Make a action /me of the message
 	if msg.Event == config.EventUserAction {
 		msg.Text = "_" + msg.Text + "_"
@@ -185,7 +173,7 @@ func (b *Brocketchat) Send(msg config.Message) (string, error) {
 		},
 	}
 
-	rmsg, err := b.out().SendMessage(smsg)
+	rmsg, err := b.c.SendMessage(smsg)
 	if rmsg == nil {
 		return "", err
 	}
