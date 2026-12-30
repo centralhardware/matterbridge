@@ -9,6 +9,8 @@ import (
 	"github.com/42wim/matterbridge/bridge"
 	"github.com/42wim/matterbridge/bridge/config"
 	"github.com/42wim/matterbridge/bridge/helper"
+	lru "github.com/hashicorp/golang-lru"
+	"github.com/rs/xid"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -17,10 +19,15 @@ type Bsshchat struct {
 	r *bufio.Scanner
 	w io.WriteCloser
 	*bridge.Config
+	cache *lru.Cache // message ID -> formatted username of the original message
 }
 
 func New(cfg *bridge.Config) bridge.Bridger {
-	return &Bsshchat{Config: cfg}
+	cache, err := lru.New(5000)
+	if err != nil {
+		cfg.Log.Fatalf("Could not create LRU cache: %v", err)
+	}
+	return &Bsshchat{Config: cfg, cache: cache}
 }
 
 func (b *Bsshchat) Connect() error {
@@ -67,14 +74,21 @@ func (b *Bsshchat) JoinChannel(channel config.ChannelInfo) error {
 }
 
 func (b *Bsshchat) Send(msg config.Message) (string, error) {
-	// ignore delete messages
+	// ssh-chat is append-only, so deletes and edits are shown as new lines.
 	if msg.Event == config.EventMsgDelete {
+		b.sendDelete(&msg)
 		return "", nil
 	}
 	b.Log.Debugf("=> Receiving %#v", msg)
 
+	username := msg.Username
+	isEdit := msg.ID != ""
+	if isEdit {
+		// Set on msg itself so that file lines get it too.
+		msg.Username = withLabel(username, "✏️: ")
+	}
 	prefix := msg.Username
-	if msg.Event == config.EventUserAction {
+	if msg.Event == config.EventUserAction && !isEdit {
 		prefix += "/me "
 	}
 
@@ -87,6 +101,7 @@ func (b *Bsshchat) Send(msg config.Message) (string, error) {
 			string_message += prefix + line + "\r\n"
 		}
 	}
+	sent, failed := false, false
 	if msg.Extra != nil {
 		for _, rmsg := range helper.HandleExtra(&msg, b.General) {
 			for _, line := range strings.Split(rmsg.Text, "\n") {
@@ -99,17 +114,49 @@ func (b *Bsshchat) Send(msg config.Message) (string, error) {
 			}
 		}
 		if len(msg.Extra["file"]) > 0 {
-			if _, err := b.handleUploadFile(&msg); err != nil {
-				b.Log.Errorf("Could not send attached file: %#v", err)
-			}
+			sent, failed = b.handleUploadFile(&msg)
 		}
 	}
 	if string_message != "" {
 		if _, err := b.w.Write([]byte(string_message)); err != nil {
 			b.Log.Errorf("Could not send message: %#v", err)
+			failed = true
 		}
+		sent = true
 	}
-	return "", nil
+	if isEdit {
+		return msg.ID, nil
+	}
+	if !sent || failed {
+		return "", nil
+	}
+	id := xid.New().String()
+	b.cache.Add(id, username)
+	return id, nil
+}
+
+func (b *Bsshchat) sendDelete(msg *config.Message) {
+	// Without an ID the message was never relayed here.
+	if msg.ID == "" {
+		return
+	}
+	// Some bridges send deletes without a username.
+	username := msg.Username
+	if cached, ok := b.cache.Get(msg.ID); ok {
+		username = cached.(string)
+	}
+	if _, err := b.w.Write([]byte(withLabel(username, "🗑 message deleted") + "\r\n")); err != nil {
+		b.Log.Errorf("Could not send delete notice: %#v", err)
+	}
+}
+
+// withLabel puts the name from a RemoteNickFormat-ed username (`<bob> `, `bob: `) before suffix.
+func withLabel(username, suffix string) string {
+	label := strings.TrimSuffix(strings.TrimRight(username, " "), ":")
+	if label == "" {
+		return suffix
+	}
+	return label + " " + suffix
 }
 
 /*
@@ -197,7 +244,7 @@ func (b *Bsshchat) handleSSHChat() error {
 	}
 }
 
-func (b *Bsshchat) handleUploadFile(msg *config.Message) (string, error) {
+func (b *Bsshchat) handleUploadFile(msg *config.Message) (sent, failed bool) {
 	for _, f := range msg.Extra["file"] {
 		fi := f.(config.FileInfo)
 		if fi.Comment != "" {
@@ -211,9 +258,11 @@ func (b *Bsshchat) handleUploadFile(msg *config.Message) (string, error) {
 		}
 		if _, err := b.w.Write([]byte(msg.Username + msg.Text + "\r\n")); err != nil {
 			b.Log.Errorf("Could not send file message: %#v", err)
+			failed = true
 		}
+		sent = true
 	}
-	return "", nil
+	return sent, failed
 }
 
 
