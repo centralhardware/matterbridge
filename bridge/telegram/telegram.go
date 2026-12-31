@@ -25,7 +25,7 @@ type Btelegram struct {
 	c *tgbotapi.BotAPI
 	*bridge.Config
 	avatarMap map[string]string // keep cache of userid and avatar sha
-	snippets  *lru.Cache        // text of recent messages, used for reactions
+	snippets  *lru.Cache        // text and topic of recent messages, used for reactions
 }
 
 func New(cfg *bridge.Config) bridge.Bridger {

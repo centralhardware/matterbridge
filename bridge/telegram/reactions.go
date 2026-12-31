@@ -18,6 +18,12 @@ const (
 	paidReactionEmoji    = "⭐"
 )
 
+// rememberedMessage is what is needed to relay a reaction on a message
+type rememberedMessage struct {
+	text    string
+	topicID int // 0 if the message isn't in a forum topic
+}
+
 // tgUpdate is a tgbotapi.Update extended with the fields the library doesn't know about.
 type tgUpdate struct {
 	tgbotapi.Update
@@ -101,9 +107,15 @@ func (b *Btelegram) handleReaction(reaction *messageReactionUpdated) {
 		return
 	}
 
+	channel, ok := b.reactionChannel(reaction)
+	if !ok {
+		b.Log.Debugf("Ignoring reaction on message %d, its topic is unknown", reaction.MessageID)
+		return
+	}
+
 	rmsg := config.Message{
 		Account:  b.Account,
-		Channel:  strconv.FormatInt(reaction.Chat.ID, 10),
+		Channel:  channel,
 		Event:    config.EventReaction,
 		ParentID: strconv.Itoa(reaction.MessageID),
 		Extra: map[string][]interface{}{
@@ -130,6 +142,21 @@ func (b *Btelegram) handleReaction(reaction *messageReactionUpdated) {
 	b.Log.Debugf("<= Sending message from %s on %s to gateway", rmsg.Username, b.Account)
 	b.Log.Debugf("<= Message is %#v", rmsg)
 	b.Remote <- rmsg
+}
+
+// reactionChannel returns the channel of the message reacted to. Telegram doesn't send
+// the topic with a reaction, so in forums it returns false if the message isn't cached.
+func (b *Btelegram) reactionChannel(reaction *messageReactionUpdated) (string, bool) {
+	channel := strconv.FormatInt(reaction.Chat.ID, 10)
+
+	cached, ok := b.snippets.Get(snippetKey(reaction.Chat.ID, reaction.MessageID))
+	if !ok {
+		return channel, !reaction.Chat.IsForum
+	}
+	if topicID := cached.(rememberedMessage).topicID; topicID != 0 { //nolint:forcetypeassert
+		channel += "/" + strconv.Itoa(topicID)
+	}
+	return channel, true
 }
 
 // addedReactions returns the reactions in newReactions which aren't in oldReactions
@@ -181,7 +208,7 @@ func snippetKey(chatid int64, messageID int) string {
 	return fmt.Sprintf("%d %d", chatid, messageID)
 }
 
-// rememberMessage caches the text of a message so reactions on it can quote it
+// rememberMessage caches the text and topic of a message so reactions on it can be relayed
 func (b *Btelegram) rememberMessage(message *tgbotapi.Message) {
 	if message == nil || message.Chat == nil {
 		return
@@ -191,7 +218,11 @@ func (b *Btelegram) rememberMessage(message *tgbotapi.Message) {
 	if text == "" {
 		text = message.Caption
 	}
-	b.snippets.Add(snippetKey(message.Chat.ID, message.MessageID), text)
+	remembered := rememberedMessage{text: text}
+	if message.IsTopicMessage {
+		remembered.topicID = message.MessageThreadID
+	}
+	b.snippets.Add(snippetKey(message.Chat.ID, message.MessageID), remembered)
 }
 
 // snippet returns the shortened text of a cached message, or "" if it may not or can't be quoted
@@ -200,7 +231,7 @@ func (b *Btelegram) snippet(chatid int64, messageID int) string {
 		return ""
 	}
 
-	text, ok := b.snippets.Get(snippetKey(chatid, messageID))
+	cached, ok := b.snippets.Get(snippetKey(chatid, messageID))
 	if !ok {
 		return ""
 	}
@@ -209,7 +240,7 @@ func (b *Btelegram) snippet(chatid int64, messageID int) string {
 	if limit <= 0 {
 		limit = defaultSnippetLength
 	}
-	return trimSnippet(text.(string), limit)
+	return trimSnippet(cached.(rememberedMessage).text, limit) //nolint:forcetypeassert
 }
 
 // trimSnippet collapses whitespace and cuts text to at most limit runes

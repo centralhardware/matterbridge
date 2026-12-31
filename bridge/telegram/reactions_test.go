@@ -194,6 +194,31 @@ func TestHandleReaction(t *testing.T) {
 	}
 }
 
+func TestHandleReactionTopic(t *testing.T) {
+	forum := tgbotapi.Chat{ID: -100, IsForum: true}
+	testcases := map[string]struct {
+		cached  *tgbotapi.Message
+		channel string
+	}{
+		"topic":         {&tgbotapi.Message{MessageID: 42, Chat: &forum, IsTopicMessage: true, MessageThreadID: 7}, "-100/7"},
+		"general topic": {&tgbotapi.Message{MessageID: 42, Chat: &forum}, "-100"},
+		"unknown topic": {},
+	}
+
+	for name, tc := range testcases {
+		b, remote := newTestBridge(t, "")
+		b.rememberMessage(tc.cached)
+		b.handleReaction(&messageReactionUpdated{Chat: forum, MessageID: 42, NewReaction: []reactionType{emoji("👍")}})
+
+		if tc.channel == "" {
+			assert.Lenf(t, remote, 0, "case %s", name)
+			continue
+		}
+		require.Lenf(t, remote, 1, "case %s", name)
+		assert.Equalf(t, tc.channel, (<-remote).Channel, "case %s", name)
+	}
+}
+
 func TestHandleReactionIgnored(t *testing.T) {
 	testcases := map[string]struct {
 		settings string

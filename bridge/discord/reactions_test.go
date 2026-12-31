@@ -85,6 +85,11 @@ func TestSendReaction(t *testing.T) {
 		"DELETE /channels/chan/messages/42/reactions/❤️/@me ",
 	}, requests)
 
+	// a split message has several IDs
+	requests = nil
+	send(reaction("50;51", 1, "reacted 👍", "👍"))
+	assert.Equal(t, []string{"PUT /channels/chan/messages/50/reactions/👍/@me "}, requests)
+
 	// fallback for an unknown message and for a refused reaction
 	for _, parent := range []string{config.ParentIDNotFound, "43"} {
 		requests, fail = nil, true
