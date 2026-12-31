@@ -995,6 +995,16 @@ QuoteLengthLimit=0
 #OPTIONAL (default "{MESSAGE} (re @{QUOTENICK}: {QUOTEMESSAGE})")
 QuoteFormat="{MESSAGE} (re @{QUOTENICK}: {QUOTEMESSAGE})"
 
+#Disable relaying of reactions to other bridges
+#Discord, Matrix and XMPP (XEP-0444) show them as reactions of the bridge account,
+#other bridges get a message.
+#A message is also sent if the reaction can't be shown (eg unknown message).
+#Discord needs the "Add Reactions" and "Read Message History" permissions.
+#Telegram only sends reactions to the bot if it is an administrator of the chat.
+#The reacted message is quoted according to QuoteDisable and QuoteLengthLimit (50 characters if 0)
+#OPTIONAL (default false)
+ReactionDisable=false
+
 #Convert WebP images to PNG before upload.
 #https://github.com/42wim/matterbridge/issues/398
 #OPTIONAL (default false)

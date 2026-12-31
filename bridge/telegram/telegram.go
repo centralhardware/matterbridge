@@ -10,6 +10,7 @@ import (
 	"github.com/42wim/matterbridge/bridge"
 	"github.com/42wim/matterbridge/bridge/config"
 	"github.com/42wim/matterbridge/bridge/helper"
+	lru "github.com/hashicorp/golang-lru"
 	tgbotapi "github.com/matterbridge/telegram-bot-api/v6"
 )
 
@@ -24,6 +25,7 @@ type Btelegram struct {
 	c *tgbotapi.BotAPI
 	*bridge.Config
 	avatarMap map[string]string // keep cache of userid and avatar sha
+	snippets  *lru.Cache        // text and topic of recent messages, used for reactions
 }
 
 func New(cfg *bridge.Config) bridge.Bridger {
@@ -37,7 +39,11 @@ func New(cfg *bridge.Config) bridge.Bridger {
 			log.Fatalf("Telegram bridge configured to convert .tgs files to '%s', but %s doesn't support it.", tgsConvertFormat, helper.LottieBackend())
 		}
 	}
-	return &Btelegram{Config: cfg, avatarMap: make(map[string]string)}
+	snippets, err := lru.New(snippetCacheSize)
+	if err != nil {
+		log.Fatalf("Could not create LRU cache for Telegram bridge: %v", err)
+	}
+	return &Btelegram{Config: cfg, avatarMap: make(map[string]string), snippets: snippets}
 }
 
 func (b *Btelegram) Connect() error {
@@ -50,7 +56,8 @@ func (b *Btelegram) Connect() error {
 	}
 	u := tgbotapi.NewUpdate(0)
 	u.Timeout = 60
-	updates := b.c.GetUpdatesChan(u)
+	u.AllowedUpdates = b.allowedUpdates()
+	updates := b.pollUpdates(u)
 	b.Log.Info("Connection succeeded")
 	go b.handleRecv(updates)
 	return nil
@@ -204,6 +211,7 @@ func (b *Btelegram) sendMessage(chatid int64, topicid int, username, text string
 	if err != nil {
 		return "", err
 	}
+	b.rememberMessage(&res)
 	return strconv.Itoa(res.MessageID), nil
 }
 
@@ -224,6 +232,9 @@ func (b *Btelegram) sendMediaFiles(msg *config.Message, chatid int64, threadid i
 	messages, err := b.c.SendMediaGroup(mg)
 	if err != nil {
 		return "", err
+	}
+	for i := range messages {
+		b.rememberMessage(&messages[i])
 	}
 	// return first message id
 	return strconv.Itoa(messages[0].MessageID), nil

@@ -281,6 +281,10 @@ func (gw *Gateway) ignoreTextEmpty(msg *config.Message) bool {
 	if msg.Event == config.EventUserTyping {
 		return false
 	}
+	// removed reactions have no text
+	if msg.Event == config.EventReaction {
+		return false
+	}
 	// we have an attachment or actual bytes, do not ignore
 	if msg.Extra != nil &&
 		(msg.Extra["attachments"] != nil ||

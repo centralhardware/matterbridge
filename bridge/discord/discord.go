@@ -40,6 +40,7 @@ type Bdiscord struct {
 	useAutoWebhooks bool
 	transmitter     *transmitter.Transmitter
 	cache           *lru.Cache
+	reactions       *helper.ReactionTracker
 }
 
 func New(cfg *bridge.Config) bridge.Bridger {
@@ -51,6 +52,8 @@ func New(cfg *bridge.Config) bridge.Bridger {
 	b := &Bdiscord{
 		Config: cfg,
 		cache:  newCache,
+
+		reactions: helper.NewReactionTracker(),
 	}
 
 	b.userMemberMap = make(map[string]*discordgo.Member)
@@ -264,6 +267,14 @@ func (b *Bdiscord) Send(msg config.Message) (string, error) {
 			return "", err
 		}
 		return "", nil
+	}
+
+	if msg.Event == config.EventReaction {
+		if b.sendReaction(&msg, channelID) || !helper.ReactionFallback(&msg, b.GetBool("PreserveThreading")) {
+			return "", nil
+		}
+		_, err := b.Send(msg)
+		return "", err
 	}
 
 	// Make a action /me of the message
